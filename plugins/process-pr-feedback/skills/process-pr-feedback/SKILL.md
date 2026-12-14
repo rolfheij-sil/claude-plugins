@@ -30,6 +30,9 @@ neither gate, and pushes and posts nothing.
 - **superpowers** plugin (`superpowers@claude-plugins-official`) for step 5's design → plan → TDD
   flow. Without it, do the same by hand: present a design and stop for approval, write a plan,
   then red-first tests.
+- **mattpocock-skills** plugin (`mattpocock-skills@claude-plugins-official`) — optional, for the
+  `grilling` skill that **Grilling yourself** uses at steps 3 and 5. Without it, follow the method
+  as that section states it; nothing else changes.
 - **roborev** — optional. Where `command -v roborev` finds it and `roborev status` succeeds, the
   roborev parts of steps 1, 6, 7, 9 and `--scout-only` run as written. Otherwise skip every
   roborev part and `roborev.md`, and say at gate 9 — or in `--verify-only`'s table — once, that
@@ -85,8 +88,11 @@ rule and any `/` in the branch name written as `-`, found later with `ls -d .rev
 Six files, plus a pair per PR whose description the round changes, written as you go:
 
 - `findings.md` — steps 0–3, opening with `REPO` and step 0's branch table. Steps 5 and 10 update the
-  table's `pin` column and nothing else in it; anything else they learn goes below the table.
-- `rulings.md` — the step 4 presentation as sent, followed by the user's answer **verbatim**, and
+  table's `pin` column and nothing else in it; anything else they learn goes below the table. The
+  grilling trees of steps 3 and 5 go below it too: every question, and either its answer with the
+  source that settles it or "raised".
+- `rulings.md` — the step 4 presentation as sent, followed by the user's answer **verbatim** — one
+  entry per `AskUserQuestion` call, numbered as presented — and
   the same for any question steps 5–7 put to the user. Appended, never overwritten: a ruling
   refers to the numbering of the presentation it answered, and a later session has neither
   without this file.
@@ -240,7 +246,8 @@ query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) {
         nodes { id isResolved isOutdated
-          comments(first: 50) { nodes { databaseId author { login } } } }
+          comments(first: 50) { totalCount
+            nodes { databaseId author { login } body createdAt lastEditedAt } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -254,6 +261,16 @@ query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
 theirs — guessing that later resolves a reviewer's thread in public. (paranext-core's
 `.claude/commands/triage-feedback.md` carries a narrower form of this query; **never run that file
 as a command** — its own later steps post and resolve with no gate in between.)
+
+**A thread already answered is not a new item.** Reviewers often leave threads open, and this flow
+never resolves theirs, so a later round collects them again. A thread is **awaiting the reviewer**
+only when its newest comment is ours — it starts with the `🤖 Claude: ` prefix every reply we post
+carries (step 8); a newer comment from the same account without it is a person's — and no earlier
+comment in it was edited after our reply (`lastEditedAt`). If `totalCount` is above the 50 fetched,
+fetch the rest first. List such a thread under "No decision needed" with the date of our reply, and
+do not answer it again. The same holds for a review body or conversation comment that a newer
+comment of ours answers point by point. Anything the reviewer added or edited after our reply makes
+it an item again.
 
 **An item is one of:** an inline thread — its root comment *and every reply in it*, the reviewer's
 follow-ups included; a review body; a conversation comment; a piece of off-PR feedback (see
@@ -317,32 +334,49 @@ difference and pulls the base's own commits in alongside ours, so there `origin/
 
 ## 3. Decide what is real, and whether we act on it
 
-Per item, two questions and no others: **is the concern real**, and **do we act on it in this
+Per item, two questions decide its verdict: **is the concern real**, and **do we act on it in this
 round** — fix it here, record it somewhere durable, or decline it. Sort into: act here · design
 preferences (you recommend, the user rules) · cross-reviewer conflicts (present both, never pick a
 side) · declines and deferrals, each with where the residue is recorded · no reply needed. Note
 **which branch** an item would land on — on a stack, often not the PR the comment appeared on —
-since that is scope, not mechanism.
+since that is scope, not mechanism. The decisions that hang off the verdict are the two trees
+below.
 
-**Do not decide *how* yet.** The shape of the fix is step 5's question, and answering it here spends
-the ruling before the investigation that would inform it: sizing a change from the reviewer's
-comment alone routinely misses a second consumer of the thing being changed, an existing seam that
-makes a different fix cheaper, or a constraint that only reading the call sites reveals — and a
-mechanism the user has already ruled on is the expensive kind of wrong, because reopening it costs a
-second gate. Where scope genuinely turns on cost — "fix it here" only makes sense if it is small —
-give a bounded estimate ("a few lines in one file", "a new abstraction across three"), never a
-design.
+**No *how* without reading the code, and no design for the user to approve here.** Sizing a change
+from the reviewer's comment alone routinely misses a second consumer of the thing being changed, an
+existing seam that makes a different fix cheaper, or a constraint that only reading the call sites
+reveals — and a mechanism the user has ruled on without that reading is the expensive kind of
+wrong, because reopening it costs a second gate. So the options stay scope — fix here, record,
+decline — and where scope genuinely turns on cost ("fix it here" only makes sense if it is small),
+they carry a bounded estimate ("a few lines in one file", "a new abstraction across three"), never
+a design. The *how* is the design pass below; the design itself is presented at step 5.
 
 Before sizing a reviewer's "do it properly" suggestion, check whether anything needs it. A reviewer
 proposing a general mechanism — a config knob, an interface, a second implementation — is reasoning
 from the diff in front of them, not from the call sites. Grep for real usage first, and where there
 is exactly one, "the narrow fix, plus a note that the general one is a one-caller change if a
 second arrives" belongs at step 4 alongside the general one. That pair is a scope question — how
-much to build — which is why it belongs at step 4 rather than with the mechanisms at step 5. It is
+much to build — which is why it belongs at step 4 rather than with the design at step 5. It is
 an **option to present, never a decline to take** — the reviewer asked, so the user rules.
 
 A deferral needs a not-yet-started ticket. **Never create a Jira ticket** — propose it, and the
 reply names the ticket only once the user has created it.
+
+**Grill yourself before the attack**, per **Grilling yourself** below, on two trees:
+
+- **The round's scope tree.** Per item, the decisions that hang off its verdict — which branch it
+  lands on, where a deferral is recorded, whether a decline needs a reply that explains it — and
+  the ones between items: a ruling on one that changes another, two items that are one fix, a fix
+  that makes another item moot. Those dependencies set the order of gate 4's questions.
+- **The design tree of each item you recommend acting on here**, and of each item whose scope
+  ruling turns on its design. Read the code the change touches first — its call sites and
+  consumers, the seams and patterns already there, the tests that pin it — then grill what changes
+  and where, what it must not break, what a user sees differently, and what the tests must pin.
+  The tree is for the form of the fix you recommend (this instance, or the whole class); say which
+  at its top. A one- or two-line correction whose mechanism is obvious from the item needs no
+  design tree; it gets one at step 5 if it turns out not to be. Build the trees even though the
+  user may still decline the item: that is what lets gate 4 ask its design questions in the same
+  sitting as the scope, instead of after a second wait at step 5.
 
 **Attack your own recommendations before the gate.** Steps 2, 6 and 8 put the reviewer's
 findings, the code and the replies in front of a fresh reviewer; the options this step proposes
@@ -351,8 +385,11 @@ is one they approve blind. Before presenting, hand each option you recommend —
 that goes beyond what the reviewer asked: dropping a feature, a structural rewrite, a decline — to
 a fresh agent that did not write it, with the brief to break it: concrete scenarios where it fails,
 what it leaves dangling, which of the reviewer's items it makes worse, and how the alternatives
-compare. Keep the attack at the level of scope — "does this option hold" — not mechanism, which is
-step 5's. Record the result in `findings.md`. At step 4 the question carries what the attack found
+compare. Give it both trees. Ask it to name any decision they leave out, and any ruling of yours
+whose facts do not say what you claim. It judges scope, and the options and recommendations of the
+design questions you raise; the assembled mechanism is attacked at step 5, with the design it
+becomes, but a mechanism finding that changes a ruling or a raised question is reported here too. A
+ruling the attack breaks becomes a raised question; do not patch it and keep ruling it yourself. Record the result in `findings.md`. At step 4 the question carries what the attack found
 — the conditions the option needs, or why the recommendation changed — and an option that failed
 is presented as failed, or dropped. A plain "fix this here" item whose cost is a line or two needs
 no attack.
@@ -360,19 +397,35 @@ no attack.
 ## 4. STOP — present 0–3
 
 Present per **Presenting a gate** below, and do not start implementing in the same turn. The list
-carries step 0's decision items first, then the items, then the surfaces question; step 0's
-warnings go under "No decision needed".
+carries step 0's decision items first, then the items, then the surfaces question, then — once
+their items are ruled — the design questions below; step 0's warnings go under "No decision
+needed".
 
-**Every item here is a verdict and a scope decision, never a mechanism.** What the user is being
-asked is "is this real, and do we act on it in this round" — not "which of these three
-implementations". If an option reads like a design — an approach, a signature, which files change —
-it belongs at step 5, and asking it here buys a ruling on a solution nobody has investigated yet.
-Step 5's brainstorming exists to answer that question *after* reading the code, and it has its own
-gate for it. A cost estimate is fine and often necessary to settle scope; a design is not.
+**Each item's scope comes first, and its design questions only after it.** An item's first question
+is a verdict and a scope decision — "is this real, and do we act on it in this round" — never
+"which of these three implementations". A cost estimate is fine and often necessary to settle
+scope; a design is not.
+
+The design questions step 3's pass raised come in a later `AskUserQuestion` call than the scope
+question they hang off. Ask them only for an item ruled "act here" in the form its tree assumed.
+For an item ruled otherwise, or in a different form, drop its design questions and its rulings, note
+the reason in one line in `rulings.md`, and let step 5 grill the item afresh. Each is a decision the
+facts did not settle — a preference, or a choice between defensible behaviours — with the code
+facts it rests on in its context. How far a fix reaches is not one of them: that is scope, and belongs to the scope
+question's options. Never a fact question, and never "approve this design": the assembled design is
+step 5's, at its own gate. If an option reads like a design nobody has read the code for, it is not
+ready to ask. A design answer that changes what an item's scope ruling rested on — a cost far above
+the estimate, a second consumer — goes back as a new scope question in the next call.
+
+**Your own rulings come last**, scope and design alike, for the user's sign-off, as **Grilling
+yourself** describes.
 
 **Run this gate as an interactive interview, not a wall of text.** Collect the
 rulings with the `AskUserQuestion` tool: one question per decision item, up to four items per call,
-in the order they matter. Each question is self-contained and jargon-free — it carries the context,
+in the order they matter. Items with the same verdict and nothing to choose between them — a run of
+small confirmed fixes the reviewer asked for — share one question, each listed in a line inside it;
+its options are "all as recommended" or "change the ones I name", and `rulings.md` records each
+item's verdict on its own line. Each question is self-contained and jargon-free — it carries the context,
 the trade-offs or pros/cons where they exist, and every option as a thing the user can pick — so
 the user can rule from that question alone, without the notes. Put your recommendation in the
 option label when you have one; when you are unsure, say so and recommend nothing rather than
@@ -382,7 +435,11 @@ in a sentence or two — including "yes, that is better than what I proposed" �
 with the revised options before moving on. Do not implement between the interview's calls; the
 interview is the gate. If you are running as a sub-agent with no direct line to the user, return
 the gate items to the coordinator in the four-part form below and let the coordinator run the
-interview; do not treat a relayed "proceed" as a ruling on items it does not name.
+interview; do not treat a relayed "proceed" as a ruling on items it does not name. Return the design
+questions in the same message, each marked "ask only if item N is ruled act here, as <form>", so the
+coordinator can ask them in a second call; one it does not ask is grilled again at step 5. Return
+your rulings too, in the sign-off form: a relayed "proceed" is not sign-off, so the coordinator asks
+the sign-off question itself.
 
 Write the presentation and then the ruling into `rulings.md`, the ruling **verbatim** (for an
 interview, the exact option chosen plus any typed text). A paraphrase is how a decision gets
@@ -411,10 +468,23 @@ one-line correction needs the TDD skill and nothing above it. Point their specs 
 notes directory: they default to `docs/superpowers/` inside the working tree, which is the one place
 this flow works to keep clean.
 
-**Step 4 ruled what and whether; this flow rules how**, and it is the first thing here that has read
-the code the change touches. The rulings are fixed constraints on it, not inputs to it —
-brainstorming widens a solution space, and step 4 closed a different one. Its approval gate is its
-own and is **not** covered by step 4's: a ruling to fix an item is not a ruling on the design that
+**Step 4 ruled what and whether; this flow rules how**, reading the code the change touches at the
+tip the branch has now. The rulings are fixed constraints on it, not inputs to it — brainstorming
+widens a solution space, and step 4 closed a different one. The design answers the user gave at
+gate 4 are rulings too, and so are the rulings of yours they signed off there.
+
+- Re-check the facts each signed-off ruling rests on against the code as it now stands; one whose
+  facts no longer hold goes back to the user as a new decision.
+- A ruling of yours they changed is grilled again with their answer as a fixed constraint. One
+  they did not sign off goes back to them as a question; you do not rule it a second time.
+- Rulings you make at this step go in the design you present, each with its facts, and the design
+  ends with the sign-off question. Approving the design is not signing off the rulings in it.
+
+Brainstorming starts from the design tree in `findings.md`: before it puts a question to the user, check whether the tree answers it. A question
+the tree does not cover — or an item step 3 gave no tree, unless its mechanism is obvious from the
+ruling (the one-line case above) — is grilled per **Grilling yourself**, and only what that leaves
+goes to the user, appended to `rulings.md`. Brainstorming's approval gate is its own and is **not**
+covered by step 4's: a ruling to fix an item is not a ruling on the design that
 fixes it, so present the design and stop, however small it is. If the design work surfaces a reason
 a ruling is wrong — a second consumer, a cheaper seam, a cost the estimate missed — stop, put it
 back to the user as a new decision, and append the exchange to `rulings.md`.
@@ -422,8 +492,10 @@ back to the user as a new decision, and append the exchange to `rulings.md`.
 **Attack the design before its gate.** Step 3's attack judged scope and deliberately left
 mechanism here, and brainstorming's builder check asks only whether a design is complete enough to
 plan from, not whether it is a good one — and skips small changes entirely. So before presenting a
-design, hand it, the ruling it serves and the code it touches to a fresh agent that did not write
-it, with the brief to break it: concrete scenarios where it fails; consumers or call sites of the
+design, hand it, the ruling it serves, its design tree and the code it touches to a fresh agent
+that did not write it, with the brief to break it: concrete scenarios where it fails; any
+ruling of yours in the tree whose facts do not say what it claims, and any
+decision the tree left out; consumers or call sites of the
 changed thing that it missed; an existing seam or pattern in the codebase that would make a
 different fix cheaper or more conventional; whether it fully settles the reviewer's item as ruled,
 or only the instance they pointed at; what it leaves dangling; and how it compares with the
@@ -593,7 +665,7 @@ roborev close <id>
 The comment is not bookkeeping: roborev feeds earlier reviews and their comments into later
 reviews' prompts, so a stated reason is what stops it raising the same false positive on the next
 commit. This is all local to roborev — nothing reaches GitHub — so it needs no gate of its own;
-gate 9 is where the user sees it and can overrule it.
+gate 9 is where the user sees it and signs it off.
 
 Fixes made here are commits and get reviewed in turn, so repeat until no open job is left on the
 round's branches. Every pass must shrink the list. One that does not — as many findings raised as
@@ -797,7 +869,7 @@ none is queued or running, every `F` job has been read, and each finding has a d
 `roborev.md`. Step 6's second kind — not a defect, not worth fixing, already fixed, stale, or a
 preference this repo does not hold — is commented and closed as step 6 says (`roborev comment` and
 `roborev close` are local to roborev; nothing reaches GitHub), and the table lists those declines
-compactly, as gate 9 does, since the reader overrules there. Step 6's first and third kinds — a
+compactly, as gate 9 does, since the reader signs them off there. Step 6's first and third kinds — a
 real defect, in scope or beyond, small or structural — are one kind here: commented ("open: in the
 verification table of <date>, for the caller") and **left open**, each a row in the table, and
 the headline is not "everything green" while one exists. The caller fixes it; the next run of the
@@ -872,9 +944,11 @@ reviewed is a draft the user approves blind.
 Present per **Presenting a gate** below. Per item: disposition, fix, commit, branch. The contents of
 `verification.md`. **What roborev raised and what you did about it**, from `roborev.md`: per
 finding, the claim in plain words (without roborev, the one line saying it was not available) and whether it was fixed (which commit), declined (why), or
-ruled by the user — the declines compactly, since the user reads this section to overrule you —
+ruled by the user — the declines compactly, each with its reason, as your rulings for the user to
+sign off —
 and, first, any pattern you named (a structural fix made in place of an instance, or a finding that
-kept recurring) with what you did about it. An overruled finding reopens its job (`roborev close --reopen <id>`) and goes back to step 5. Every
+kept recurring) with what you did about it. An overruled finding reopens its job (`roborev close --reopen <id>`) and goes back to step 5; a
+decline not signed off at this gate is reopened the same way. Every
 conflict resolved by hand at steps 5–7: the saved diff, and
 `git show <replayed commit> -- <file>` as the resolution. The **full reply texts** with
 their targets, flagging each that refutes the reviewer, asks them for something, retracts something
@@ -894,7 +968,8 @@ every branch we own in its stack that was rewritten below it or restacked above 
 pushing a child without its base — or a base without its restacked children — makes a PR display
 another branch's commits as its own diff, and striking any one of them strikes the stack — a
 strike beats a name. A PR names its branch. Replies may be named one by one or as "PR <n>'s
-replies"; descriptions, threads, re-requests and closures one by one. Anything not named stays unpushed and
+replies"; descriptions, threads, re-requests and closures one by one; the roborev declines signed
+off together or changed by name, since silence is not sign-off. Anything not named stays unpushed and
 unposted. A reply that must change — because it cites something now unpushed,
 or for any other reason — is re-presented, not reworded on the way out. Anything agreed in a
 thread that belongs somewhere durable — an ADR, a standards entry — is proposed here, because
@@ -991,6 +1066,55 @@ costs nothing.
 
 ---
 
+## Grilling yourself
+
+Steps 3 and 5 grill their own plan before a gate, so that a gate asks only what the facts do not
+decide. This is the `grilling`
+skill's design-tree method, run on yourself. Where `mattpocock-skills` is installed, load
+`mattpocock-skills:grilling` with the Skill tool, for the method only: that skill is written to
+interview the user, ask each round, and wait. Here **you hold both chairs**. Write each round into
+`findings.md` rather than to the user, answer it yourself, and put to the user only what **Not
+sure?** below says, at this file's gates. Its rule that every decision is the user's is replaced by
+**Rule what facts decide** and **Not sure?** below; its waits and its "do not act until the user
+confirms" are not stops; the only stops are this file's. Nothing here depends on loading it.
+
+- **Map the tree.** Every decision the plan rests on, and the decisions hanging off each. Work it in
+  rounds: the frontier is every question whose prerequisites are settled; write the round down,
+  numbered, each question with your recommended answer; answer it; recompute. It is done when the
+  frontier is empty and nothing is silently assumed — an assumption you only now noticed is a
+  question. Stop growing a branch when no answer to it would change behaviour, an interface, what a
+  user sees, or a ruling; the rest (a module's name, where a constant lives) is step 5's to choose,
+  and goes on the sign-off list as one line, "Small choices of mine: …"
+- **Facts are looked up, never raised.** What the code does, who calls it, what a test pins, what
+  the reviewer said, what a standard requires: read it, run it, or send a sub-agent. Only the
+  questions downstream of a running lookup wait for it. A fact you could not settle, where a
+  verdict turns on it, goes to the gate as a conditional decision item with the measurement that would settle it named (step 2 and
+  `--scout-only`), never as a question about the fact.
+- **Rule what facts decide.** Answer a decision yourself only when facts you checked decide it:
+  the code as you read it (a single caller, an existing seam, an invariant), a ruling in
+  `rulings.md`, a written standard or architecture decision, a convention you confirmed across the
+  codebase, and the reviewer's own words — for what they asked, never for whether their fix is
+  right. The same holds whether or not the answer changes what a user sees. Record the facts with
+  the ruling. Where the reviewer or an earlier round offered alternatives, facts may rule some
+  out; they do not choose between those left: raise it.
+- **Not sure? It goes to the user.** Anything the facts do not decide — a preference, a trade-off
+  between defensible answers, a change to a ruling, an answer that would be a guess — reaches the
+  gate in the four-part form of **Presenting a gate**, with your recommendation when you have one.
+- **Record the tree** below the table in `findings.md`. At the gate, after the decision list, put
+  **My rulings — for your sign-off**: one line each, in plain words, what you ruled and the facts it
+  rests on; rulings resting on the same fact may share a line. Then ask for sign-off explicitly, in
+  one `AskUserQuestion` with the list inside the question — sign off all, or change the ones the
+  user names — and write the answer into `rulings.md` verbatim. Silence is not sign-off: a ruling
+  not signed off is not acted on. When the user changes a ruling, re-ask any question already
+  answered under it, and re-check any scope estimate it fed. A ruling that holds only under one
+  answer to an open question is marked with that question, and its sign-off is asked after that
+  answer is in. If the answer goes the other way, grill it afresh; if the facts then decide it, list
+  it again for sign-off.
+
+**This is not the attack, and does not replace it.** Grilling finds the decisions the plan
+silently rests on; the fresh-agent attack that follows tries to break the answers — your own
+answers included, which is why it gets the tree.
+
 ## Presenting a gate
 
 Steps 4 and 9 are where a human decides. The notes are the evidence; the gate is the **ask**, and it
@@ -1019,12 +1143,14 @@ At step 4 these four parts become the text of an `AskUserQuestion` item (see ste
 they may be presented as prose or as an interview, whichever fits the number of decisions.
 
 **Banned:** internal ids or labels as the *subject* of an item, reviewer shorthand, a bare file or
-symbol name standing in for an explanation, and "as discussed" / "as above". An id may trail an item
+symbol name standing in for an explanation, the code's own terms (identifiers, internal concepts)
+where plain words would do — say what the thing is — and "as discussed" / "as above". An id may trail an item
 as a pointer; it may never be the thing the reader has to decode first.
 
 **Pure information is not a decision.** Facts worth carrying go under their own **"No decision
 needed"** heading *after* the list. Mixed in, the user has to sort the list before they can answer
-it, and the items needing an answer are the entire reason for stopping.
+it, and the items needing an answer are the entire reason for stopping. Your own rulings are
+neither: they come last, for sign-off, as **Grilling yourself** describes.
 
 **The test:** read the item with only that message in front of you. Can you say what happened, what
 is being asked, what the choices are, and what is recommended? **If the user has to ask "what are
@@ -1052,21 +1178,30 @@ you asking me?", the gate failed** — and a gate they cannot read is one they a
 > and A adds an unrelated behaviour change to a round that is otherwise ready to land.
 
 Note what those options do *not* say: how the cache gets invalidated. Each is a scope the user can
-rule on, sized well enough to rule on it, and the mechanism is left to step 5 — which is the only
-step that will have read the cache's call sites before choosing one.
+rule on, sized well enough to rule on it. A design decision only the user can make, found by
+reading the cache's call sites, is a separate item, asked after this one is answered.
 
 ## `--scout-only`, and running this as a routine
 
 Runs **steps 0–3 and stops at gate 4 without waiting for an answer** — nobody is there to give one.
 Read-only outside the notes directory, step 0's fetch aside: no commits, no pushes, no comments, no
 app, no e2e. Step 1's roborev leftover check is included where roborev is available; step 6's settling is not.
+Step 0's checkout stops do not apply, since scout commits nothing: run it in a throwaway detached
+worktree under the job's tmp dir (`git worktree add --detach`), removed before the run ends — a
+branch another session has checked out cannot be checked out here — read each branch as `origin/<branch>`, and say
+so in the run header. Where the notes cannot be written — a harness that refuses a sub-agent's
+writes — return their full content to the caller instead.
 
 That is the subset that is safe to schedule unattended — run to the gate, write the notes, stop, and
 let a later interactive session pick it up. Since such a run cannot wait for anyone, its **digest is
 the deliverable**: the run header (each PR, its branch and base state, every ref with its SHA), item
 counts, and **the full gate-4 decision list in the form above** — written to `rulings.md` as the
 presentation and also into the routine's own run log on claude.ai/code, not a pointer to notes the
-user may never see.
+user may never see. Step 3's raised design questions are in it, each marked "ask only if item N
+is ruled act here, as <form>", and the run's own rulings follow, for sign-off. The later
+interactive session asks both as step 4 describes, after re-checking the facts each ruling rests on
+against the branch tips; a ruling whose facts changed is grilled again, not put up for sign-off as
+written.
 
 Where a verdict genuinely turns on something scout mode may not do — running the app, running e2e —
 state it **conditionally** and name the measurement exactly, rather than guessing or downgrading it

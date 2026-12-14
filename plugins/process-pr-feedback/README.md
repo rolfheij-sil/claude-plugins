@@ -4,7 +4,11 @@
 of the `paranext` GitHub org (paranext-core, the extension repos, and the rest) from start to finish:
 
 1. It reads every comment, checks each claim against the code, and asks you what is real and what
-   to act on. This is the first hard stop.
+   to act on. This is the first hard stop. Before it asks, it grills itself on the scope and on the
+   design of each fix it recommends, reading the code to answer what it can; you get only the
+   design decisions the facts do not decide, in a second round once the scope questions are ruled.
+   The ones it ruled itself, scope and design alike, come last, each with the facts it rests on,
+   for you to sign off.
 2. It implements what you ruled, reviews and verifies its own diff, and drafts the replies and PR
    description updates.
 3. It shows you everything it is about to push and post. This is the second hard stop.
@@ -37,6 +41,8 @@ From the Paratext team marketplace:
 - A checkout of the PRs' repo, with `origin` pointing at it, and an authenticated `gh` CLI. Replies
   are posted as that account.
 - The `superpowers` plugin is recommended for the design and TDD step.
+- The `mattpocock-skills` plugin is optional: its `grilling` skill supplies the self-grilling
+  method. Without it the skill follows the method as it states it.
 - [roborev](https://github.com/kenn-io/roborev) is optional. When it is installed, its
   per-commit reviews are settled as part of the round.
 - `tools/app-guard.py` stops the live-test step from killing another Claude session's dev app. It
