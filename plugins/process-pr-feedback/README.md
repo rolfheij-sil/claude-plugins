@@ -6,8 +6,9 @@ of the `paranext` GitHub org (paranext-core, the extension repos, and the rest) 
 1. It reads every comment, checks each claim against the code, and asks you what is real and what
    to act on. This is the first hard stop. Before it asks, it grills itself on the scope and on the
    design of each fix it recommends, reading the code to answer what it can; you get only the
-   design decisions it could not settle, in a second round once the scope questions are ruled, and
-   a list of the ones it answered itself, with their sources, which you can overrule.
+   design decisions the facts do not decide, in a second round once the scope questions are ruled.
+   The ones it ruled itself, scope and design alike, come last, each with the facts it rests on,
+   for you to sign off.
 2. It implements what you ruled, reviews and verifies its own diff, and drafts the replies and PR
    description updates.
 3. It shows you everything it is about to push and post. This is the second hard stop.
